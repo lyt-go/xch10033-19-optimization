@@ -37,6 +37,30 @@
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
 
+    <form
+      v-if="meta.key === 'remedy_plan'"
+      class="credential-bar"
+      data-testid="credential-accept-bar"
+      @submit.prevent="acceptCredential"
+    >
+      <strong>风险立项凭据受理：</strong>
+      <input
+        v-model="credentialCode"
+        class="credential-input"
+        data-testid="credential-code-input"
+        placeholder="粘贴原凭据编号，如 LX-PLOT-001-铅-东区-006（不带合办选项，按凭据原区域受理）"
+      />
+      <button class="btn primary" data-testid="accept-credential" type="submit" :disabled="credentialBusy">
+        {{ credentialBusy ? '受理中…' : '受理凭据并提交立项' }}
+      </button>
+      <RouterLink class="link" to="/risk-initiation" data-testid="open-initiation-desk">打开风险立项办理台</RouterLink>
+    </form>
+    <p v-if="credentialMessage" class="credential-message" :class="credentialOk ? 'ok' : 'error-text'" data-testid="credential-message">
+      {{ credentialMessage }}
+    </p>
+
+    <p v-if="noticeMessage" class="notice-text" role="status" data-testid="workbench-notice">{{ noticeMessage }}</p>
+
     <div class="table-scroll"><table class="data-table">
       <thead>
         <tr>
@@ -60,6 +84,22 @@
             >
               {{ action }}
             </button>
+            <RouterLink
+              v-if="meta.key === 'risk_grade'"
+              class="link row-cross-link"
+              :to="`/risk-initiation?riskId=${row.id}`"
+              :data-testid="`goto-initiation-${row.id}`"
+            >
+              立项办理台
+            </RouterLink>
+            <RouterLink
+              v-if="meta.key === 'remedy_plan'"
+              class="link row-cross-link"
+              :to="`/risk-initiation?planId=${row.id}`"
+              :data-testid="`track-plan-${row.id}`"
+            >
+              凭据追踪
+            </RouterLink>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -103,6 +143,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import { submitCase } from '@/api/initiation'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -110,11 +151,16 @@ const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const noticeMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const credentialCode = ref('')
+const credentialBusy = ref(false)
+const credentialMessage = ref('')
+const credentialOk = ref(true)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -167,12 +213,39 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  noticeMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
+    noticeMessage.value = result.message || `动作「${action}」已完成`
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+async function acceptCredential() {
+  credentialMessage.value = ''
+  if (!credentialCode.value.trim()) {
+    credentialOk.value = false
+    credentialMessage.value = '请填写风险立项凭据编号'
+    return
+  }
+  credentialBusy.value = true
+  try {
+    const result = await submitCase({ credential_code: credentialCode.value.trim(), actor: '项目负责人' })
+    credentialOk.value = result.ok
+    credentialMessage.value = result.message
+    if (result.ok) {
+      noticeMessage.value = result.message
+      credentialCode.value = ''
+      await reload()
+    }
+  } catch (error) {
+    credentialOk.value = false
+    credentialMessage.value = error instanceof Error ? error.message : '凭据受理失败'
+  } finally {
+    credentialBusy.value = false
   }
 }
 
@@ -192,3 +265,45 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+.credential-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-left: 4px solid #175849;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.credential-input {
+  flex: 1;
+  min-width: 260px;
+  border: 1px solid #9eafa4;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+}
+.credential-message,
+.notice-text {
+  margin: 0 0 8px;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.credential-message.ok,
+.notice-text {
+  background: #e9f7ef;
+  border: 1px solid #9ad3b4;
+  color: #166534;
+}
+.row-cross-link {
+  margin-left: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+</style>
